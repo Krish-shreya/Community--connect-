@@ -1,0 +1,6 @@
+{
+  "name": "Neighbourhood",
+  "description": "A unified hyperlocal community networking and civic participation platform connecting residents, local events, civic issues, and verified representatives.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

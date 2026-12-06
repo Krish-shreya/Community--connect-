@@ -1,0 +1,433 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated resident or administrator profile record with locality assignment and verification state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "profileImage": { "type": "string", "maxLength": 500 },
+        "localityId": { "type": "string", "maxLength": 128 },
+        "membershipStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "accountRole": { "type": "string", "enum": ["resident", "representative", "admin"] },
+        "interests": { "type": "array", "description": "Bounded list of up to 10 community interest topics." },
+        "streetBlock": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "officialTitle": { "type": "string", "maxLength": 100 },
+        "suspended": { "type": "boolean" },
+        "suspensionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "localityId", "membershipStatus", "accountRole", "interests", "createdAt", "updatedAt"]
+    },
+    "Locality": {
+      "title": "Locality",
+      "description": "Geographical ward or neighbourhood community directory entry.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "wardCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "residentsCount": { "type": "integer" },
+        "activeHouseholds": { "type": "integer" },
+        "municipalOffice": { "type": "string", "maxLength": 160 },
+        "officeHours": { "type": "string", "maxLength": 100 },
+        "nonEmergencyPhone": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "name", "wardCode", "city", "state", "description", "active", "createdAt", "updatedAt"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Resident locality verification record keyed as {userId}_{localityId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "streetBlock": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "verificationNote": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "localityId", "streetBlock", "status", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Hyperlocal community feed post, discussion, official announcement, or critical alert.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorHandle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorRole": { "type": "string", "maxLength": 80 },
+        "authorVerified": { "type": "boolean" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["Critical Alert", "Official Announcement", "Community Update", "Discussion"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageAlt": { "type": "string", "maxLength": 200 },
+        "locationTag": { "type": "string", "maxLength": 120 },
+        "pinned": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "bookmarksCount": { "type": "integer" },
+        "sharesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "topicTags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "authorId", "authorName", "authorHandle", "authorVerified", "category", "content", "pinned", "likesCount", "bookmarksCount", "sharesCount", "commentsCount", "topicTags", "createdAt", "updatedAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Resident or representative reply on a locality post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorHandle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorRole": { "type": "string", "maxLength": 80 },
+        "authorVerified": { "type": "boolean" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "replyToCommentId": { "type": "string", "maxLength": 128 },
+        "replyToAuthorId": { "type": "string", "maxLength": 128 },
+        "replyToAuthorName": { "type": "string", "maxLength": 100 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "localityId", "authorId", "authorName", "authorHandle", "content", "createdAt"]
+    },
+    "Issue": {
+      "title": "Issue",
+      "description": "Reported municipal or civic infrastructure issue within a locality.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["Road damage and potholes", "Broken footpaths", "Water supply", "Electricity", "Waste management", "Drainage", "Street lighting", "Public infrastructure", "Other"] },
+        "status": { "type": "string", "enum": ["Submitted", "Acknowledged", "In Progress", "Resolved", "Reopened"] },
+        "location": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "coordinates": { "type": "object", "description": "Optional latitude and longitude map coordinates." },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedBy": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assignedDepartment": { "type": "string", "maxLength": 120 },
+        "upvotes": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageAlt": { "type": "string", "maxLength": 200 },
+        "officialNote": { "type": "string", "maxLength": 500 },
+        "progressHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "referenceCode", "title", "description", "category", "status", "location", "reporterId", "reportedBy", "assignedDepartment", "upvotes", "progressHistory", "createdAt", "updatedAt"]
+    },
+    "IssueComment": {
+      "title": "IssueComment",
+      "description": "Resident or representative comment on a civic infrastructure issue.",
+      "type": "object",
+      "properties": {
+        "issueId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorHandle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorRole": { "type": "string", "maxLength": 80 },
+        "authorVerified": { "type": "boolean" },
+        "authorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["issueId", "localityId", "authorId", "authorName", "authorHandle", "content", "createdAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Local civic gathering, cultural celebration, volunteering drive, or community fundraising event.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "dateLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "eventDate": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 20 },
+        "endTime": { "type": "string", "maxLength": 20 },
+        "timeRange": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "venue": { "type": "string", "maxLength": 160 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "organizerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "organizerContact": { "type": "string", "maxLength": 160 },
+        "organizerVerified": { "type": "boolean" },
+        "category": { "type": "string", "enum": ["Cultural celebrations", "Religious celebrations", "Sports", "Educational activities", "Blood donation", "Awareness campaigns", "Volunteering", "Fundraising", "Other community activities"] },
+        "attendeesCount": { "type": "integer" },
+        "capacity": { "type": "integer" },
+        "registrationDeadline": { "type": "string", "maxLength": 24 },
+        "isPaid": { "type": "boolean" },
+        "ticketPriceLabel": { "type": "string", "maxLength": 60 },
+        "volunteerRoles": { "type": "array", "description": "Optional list of up to 10 volunteer positions for the event." },
+        "fundraising": { "type": "object", "description": "Optional fundraising information and contribution target (no online payment)." },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageAlt": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "title", "description", "dateLabel", "timeRange", "location", "organizerId", "organizerName", "organizerVerified", "category", "attendeesCount", "capacity", "createdAt", "updatedAt"]
+    },
+    "EventVolunteer": {
+      "title": "EventVolunteer",
+      "description": "Resident volunteer role signup for a locality event, keyed as {eventId}_{userId}_{roleId}.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roleId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roleTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "localityId", "roleId", "roleTitle", "userId", "userName", "createdAt"]
+    },
+    "EventPledge": {
+      "title": "EventPledge",
+      "description": "Non-payment community fundraising pledge intent for a locality event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 250 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "localityId", "userId", "userName", "amount", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Private user notification for civic updates, replies, announcements, and events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "like",
+            "comment",
+            "comment-reply",
+            "announcement",
+            "critical-alert",
+            "event-update",
+            "event",
+            "civic-support",
+            "civic-progress",
+            "membership"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "targetSection": { "type": "string", "maxLength": 40 },
+        "targetType": { "type": "string", "enum": ["post", "comment", "event", "issue", "membership"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetCommentId": { "type": "string", "maxLength": 128 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actorAvatarUrl": { "type": "string", "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localityId", "type", "title", "body", "targetSection", "actorName", "read", "createdAt"]
+    },
+    "LocalityMember": {
+      "title": "LocalityMember",
+      "description": "Non-PII approved locality member index keyed as {userId}_{localityId} for official broadcast notifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "localityId", "updatedAt"]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "Interest-based community group or civic topic inside a locality.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "topic": { "type": "string", "enum": ["Education", "Sports", "Environment", "Culture", "Traffic", "Local Businesses"] },
+        "description": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "membersCount": { "type": "integer" },
+        "postsThisWeek": { "type": "integer" },
+        "leadName": { "type": "string", "maxLength": 100 },
+        "nextMeetup": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "name", "topic", "description", "membersCount", "postsThisWeek", "leadName", "nextMeetup", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Resident moderation or safety report against a post, comment, or civic issue.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "comment", "issue"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localityId", "reporterId", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "UserInteractionMarker": {
+      "title": "UserInteractionMarker",
+      "description": "Per-user marker document stored in subcollections for likes, bookmarks, RSVPs, topic memberships, or issue confirmations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Representative": {
+      "title": "Representative",
+      "description": "Verified municipal representative directory entry for a locality.",
+      "type": "object",
+      "properties": {
+        "localityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "handle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "verified": { "type": "boolean" },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "officeHours": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 }
+      },
+      "required": ["localityId", "name", "handle", "role", "department", "verified", "officeHours", "email"]
+    },
+    "MetaSentinel": {
+      "title": "MetaSentinel",
+      "description": "Server/admin metadata marker tracking one-time seed completion.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles containing PII; readable/editable only by owner or administrator."
+    },
+    "/localities/{localityId}": {
+      "schema": { "$ref": "#/entities/Locality" },
+      "description": "Geographical locality directory."
+    },
+    "/memberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Locality membership verification requests and approved/rejected states keyed as {userId}_{localityId}."
+    },
+    "/localityMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/LocalityMember" },
+      "description": "Non-PII approved member index scoped by locality for verified representative broadcasts."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Locality-scoped community posts, announcements, and alerts."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/UserInteractionMarker" },
+      "description": "Per-user post likes."
+    },
+    "/posts/{postId}/bookmarks/{userId}": {
+      "schema": { "$ref": "#/entities/UserInteractionMarker" },
+      "description": "Per-user post bookmarks."
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Post replies scoped to the parent post locality."
+    },
+    "/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/Issue" },
+      "description": "Civic issues reported in a locality."
+    },
+    "/issues/{issueId}/supporters/{userId}": {
+      "schema": { "$ref": "#/entities/UserInteractionMarker" },
+      "description": "Per-user issue support confirmations."
+    },
+    "/issueComments/{commentId}": {
+      "schema": { "$ref": "#/entities/IssueComment" },
+      "description": "Resident and representative comments on civic issues."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Locality events, celebrations, volunteering drives, and fundraising gatherings."
+    },
+    "/events/{eventId}/attendees/{userId}": {
+      "schema": { "$ref": "#/entities/UserInteractionMarker" },
+      "description": "Per-user event registrations."
+    },
+    "/eventVolunteers/{signupId}": {
+      "schema": { "$ref": "#/entities/EventVolunteer" },
+      "description": "Resident volunteer role signups for community events."
+    },
+    "/eventPledges/{pledgeId}": {
+      "schema": { "$ref": "#/entities/EventPledge" },
+      "description": "Non-payment community contribution pledges for fundraising events."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped notifications."
+    },
+    "/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Interest communities and discussion topics per locality."
+    },
+    "/topics/{topicId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/UserInteractionMarker" },
+      "description": "Per-user community topic memberships."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports submitted by verified locality members."
+    },
+    "/representatives/{repId}": {
+      "schema": { "$ref": "#/entities/Representative" },
+      "description": "Verified municipal representatives for each locality."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/MetaSentinel" },
+      "description": "System metadata markers writable only by administrators."
+    }
+  }
+}

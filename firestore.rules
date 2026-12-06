@@ -1,0 +1,1322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedEmail() && request.auth.uid == userId;
+    }
+
+    function hasVerifiedTokenEmail() {
+      return 'email' in request.auth.token && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        (hasVerifiedTokenEmail() && (
+          request.auth.token.email.lower() == 'k.s.raghunandan.07@gmail.com' ||
+          request.auth.token.email.lower() == 'krishshreya22@gmail.com'
+        )) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNotSuspended() {
+      return isAdmin() || (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true
+      );
+    }
+
+    function isApprovedMember(localityId) {
+      return isVerifiedEmail() && (
+        isAdmin() || (
+          isNotSuspended() &&
+          isValidId(localityId) &&
+          exists(/databases/$(database)/documents/memberships/$(request.auth.uid + '_' + localityId)) &&
+          get(/databases/$(database)/documents/memberships/$(request.auth.uid + '_' + localityId)).data.status == 'approved'
+        )
+      );
+    }
+
+    function isApprovedMemberForList(localityId) {
+      return isVerifiedEmail() && (
+        isAdmin() || (
+          isNotSuspended() &&
+          localityId is string &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.membershipStatus == 'approved' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.localityId == localityId
+        )
+      );
+    }
+
+    function hasValidRepDirectoryScope(localityId) {
+      return !exists(/databases/$(database)/documents/representatives/$('rep_user_' + request.auth.uid)) || (
+        get(/databases/$(database)/documents/representatives/$('rep_user_' + request.auth.uid)).data.localityId == localityId &&
+        get(/databases/$(database)/documents/representatives/$('rep_user_' + request.auth.uid)).data.verified == true
+      );
+    }
+
+    function isAuthorityForLocality(localityId) {
+      return isAdmin() || (
+        isVerifiedEmail() &&
+        isNotSuspended() &&
+        isValidId(localityId) &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountRole == 'representative' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.localityId == localityId &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.membershipStatus == 'approved' &&
+        hasValidRepDirectoryScope(localityId)
+      );
+    }
+
+    function isAuthorityForLocalityList(localityId) {
+      return isAdmin() || (
+        isVerifiedEmail() &&
+        isNotSuspended() &&
+        localityId is string &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountRole == 'representative' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.localityId == localityId &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.membershipStatus == 'approved' &&
+        hasValidRepDirectoryScope(localityId)
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidInterestArray(arr) {
+      return arr is list && arr.size() <= 10 && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidTagArray(arr) {
+      return arr is list && arr.size() <= 10 && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'fullName', 'email', 'localityId',
+          'membershipStatus', 'accountRole', 'interests', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'fullName', 'email', 'profileImage', 'localityId',
+          'membershipStatus', 'accountRole', 'interests', 'streetBlock',
+          'bio', 'officialTitle', 'suspended', 'suspensionReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.userId == userId &&
+        isValidString(data.fullName, 1, 100) &&
+        isValidString(data.email, 3, 160) &&
+        isValidOptionalString(data, 'profileImage', 500) &&
+        data.localityId is string && data.localityId.size() <= 128 &&
+        data.membershipStatus in ['none', 'pending', 'approved', 'rejected'] &&
+        data.accountRole in ['resident', 'representative', 'admin'] &&
+        isValidInterestArray(data.interests) &&
+        isValidOptionalString(data, 'streetBlock', 120) &&
+        isValidOptionalString(data, 'bio', 400) &&
+        isValidOptionalString(data, 'officialTitle', 100) &&
+        (!('suspended' in data) || data.suspended is bool) &&
+        isValidOptionalString(data, 'suspensionReason', 300) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLocality(data, localityId) {
+      return data.keys().hasAll([
+          'localityId', 'name', 'wardCode', 'city', 'state',
+          'description', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'name', 'wardCode', 'city', 'state',
+          'description', 'active', 'residentsCount', 'activeHouseholds',
+          'municipalOffice', 'officeHours', 'nonEmergencyPhone',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.localityId == localityId &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.wardCode, 1, 40) &&
+        isValidString(data.city, 1, 80) &&
+        isValidString(data.state, 1, 80) &&
+        isValidString(data.description, 1, 500) &&
+        data.active is bool &&
+        (!('residentsCount' in data) || (data.residentsCount is int && data.residentsCount >= 0)) &&
+        (!('activeHouseholds' in data) || (data.activeHouseholds is int && data.activeHouseholds >= 0)) &&
+        isValidOptionalString(data, 'municipalOffice', 160) &&
+        isValidOptionalString(data, 'officeHours', 100) &&
+        isValidOptionalString(data, 'nonEmergencyPhone', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data, membershipId) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'localityId',
+          'streetBlock', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'localityId',
+          'streetBlock', 'verificationNote', 'status', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.localityId) &&
+        membershipId == (data.userId + '_' + data.localityId) &&
+        isValidString(data.userName, 1, 100) &&
+        isValidString(data.userEmail, 3, 160) &&
+        isValidString(data.streetBlock, 1, 120) &&
+        isValidOptionalString(data, 'verificationNote', 300) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidOptionalString(data, 'reviewedBy', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'localityId', 'authorId', 'authorName', 'authorHandle',
+          'authorVerified', 'category', 'content', 'pinned',
+          'likesCount', 'bookmarksCount', 'sharesCount', 'commentsCount',
+          'topicTags', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'authorId', 'authorName', 'authorHandle',
+          'authorRole', 'authorVerified', 'authorAvatarUrl',
+          'category', 'content', 'imageUrl', 'imageAlt', 'locationTag',
+          'pinned', 'likesCount', 'bookmarksCount', 'sharesCount',
+          'commentsCount', 'topicTags', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 1, 100) &&
+        isValidString(data.authorHandle, 1, 60) &&
+        isValidOptionalString(data, 'authorRole', 80) &&
+        data.authorVerified is bool &&
+        isValidOptionalString(data, 'authorAvatarUrl', 500) &&
+        data.category in ['Critical Alert', 'Official Announcement', 'Community Update', 'Discussion'] &&
+        isValidString(data.content, 1, 1000) &&
+        isValidOptionalString(data, 'imageUrl', 500) &&
+        isValidOptionalString(data, 'imageAlt', 200) &&
+        isValidOptionalString(data, 'locationTag', 120) &&
+        data.pinned is bool &&
+        data.likesCount is int && data.likesCount >= 0 &&
+        data.bookmarksCount is int && data.bookmarksCount >= 0 &&
+        data.sharesCount is int && data.sharesCount >= 0 &&
+        data.commentsCount is int && data.commentsCount >= 0 &&
+        isValidTagArray(data.topicTags) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'postId', 'localityId', 'authorId', 'authorName',
+          'authorHandle', 'content', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'postId', 'localityId', 'authorId', 'authorName',
+          'authorHandle', 'authorRole', 'authorVerified',
+          'authorAvatarUrl', 'replyToCommentId', 'replyToAuthorId',
+          'replyToAuthorName', 'content', 'createdAt'
+        ]) &&
+        isValidId(data.postId) &&
+        isValidId(data.localityId) &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 1, 100) &&
+        isValidString(data.authorHandle, 1, 60) &&
+        isValidOptionalString(data, 'authorRole', 80) &&
+        (!('authorVerified' in data) || data.authorVerified is bool) &&
+        isValidOptionalString(data, 'authorAvatarUrl', 500) &&
+        isValidOptionalString(data, 'replyToCommentId', 128) &&
+        isValidOptionalString(data, 'replyToAuthorId', 128) &&
+        isValidOptionalString(data, 'replyToAuthorName', 100) &&
+        isValidString(data.content, 1, 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCoordinates(data) {
+      return !('coordinates' in data) || (
+        data.coordinates is map &&
+        data.coordinates.keys().hasAll(['lat', 'lng']) &&
+        data.coordinates.keys().hasOnly(['lat', 'lng']) &&
+        data.coordinates.lat is number && data.coordinates.lat >= -90 && data.coordinates.lat <= 90 &&
+        data.coordinates.lng is number && data.coordinates.lng >= -180 && data.coordinates.lng <= 180
+      );
+    }
+
+    function isValidNewIssueCategory(cat) {
+      return cat in [
+        'Road damage and potholes', 'Broken footpaths', 'Water supply',
+        'Electricity', 'Waste management', 'Drainage', 'Street lighting',
+        'Public infrastructure', 'Other'
+      ];
+    }
+
+    function isValidOfficialIssueStatus(st) {
+      return st in ['Submitted', 'Acknowledged', 'In Progress', 'Resolved', 'Reopened'];
+    }
+
+    function isValidIssue(data) {
+      return data.keys().hasAll([
+          'localityId', 'referenceCode', 'title', 'description',
+          'category', 'status', 'location', 'reporterId', 'reportedBy',
+          'assignedDepartment', 'upvotes', 'progressHistory',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'referenceCode', 'title', 'description',
+          'category', 'status', 'location', 'coordinates', 'reporterId', 'reportedBy',
+          'assignedDepartment', 'upvotes', 'commentsCount', 'imageUrl', 'imageAlt',
+          'officialNote', 'progressHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidString(data.referenceCode, 2, 24) &&
+        isValidString(data.title, 3, 160) &&
+        isValidString(data.description, 3, 1000) &&
+        (
+          isValidNewIssueCategory(data.category) ||
+          data.category in [
+            'Roads & Sidewalks', 'Street Lighting', 'Waste & Sanitation',
+            'Water & Drainage', 'Parks & Trees', 'Traffic Signals'
+          ]
+        ) &&
+        (
+          isValidOfficialIssueStatus(data.status) ||
+          data.status in ['Reported', 'Under Review', 'Scheduled']
+        ) &&
+        isValidString(data.location, 2, 160) &&
+        isValidCoordinates(data) &&
+        isValidId(data.reporterId) &&
+        isValidString(data.reportedBy, 1, 100) &&
+        isValidString(data.assignedDepartment, 1, 120) &&
+        data.upvotes is int && data.upvotes >= 0 &&
+        (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0)) &&
+        isValidOptionalString(data, 'imageUrl', 500) &&
+        isValidOptionalString(data, 'imageAlt', 200) &&
+        isValidOptionalString(data, 'officialNote', 500) &&
+        data.progressHistory is list && data.progressHistory.size() <= 20 &&
+        (data.progressHistory.size() == 0 || data.progressHistory[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidIssueComment(data) {
+      return data.keys().hasAll([
+          'issueId', 'localityId', 'authorId', 'authorName',
+          'authorHandle', 'content', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'issueId', 'localityId', 'authorId', 'authorName',
+          'authorHandle', 'authorRole', 'authorVerified',
+          'authorAvatarUrl', 'content', 'createdAt'
+        ]) &&
+        isValidId(data.issueId) &&
+        isValidId(data.localityId) &&
+        isValidId(data.authorId) &&
+        isValidString(data.authorName, 1, 100) &&
+        isValidString(data.authorHandle, 1, 60) &&
+        isValidOptionalString(data, 'authorRole', 80) &&
+        (!('authorVerified' in data) || data.authorVerified is bool) &&
+        isValidOptionalString(data, 'authorAvatarUrl', 500) &&
+        isValidString(data.content, 1, 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNewEventCategory(cat) {
+      return cat in [
+        'Cultural celebrations', 'Religious celebrations', 'Sports',
+        'Educational activities', 'Blood donation', 'Awareness campaigns',
+        'Volunteering', 'Fundraising', 'Other community activities'
+      ];
+    }
+
+    function isValidVolunteerRoles(data) {
+      return !('volunteerRoles' in data) || (
+        data.volunteerRoles is list &&
+        data.volunteerRoles.size() <= 10 &&
+        (data.volunteerRoles.size() == 0 || data.volunteerRoles[0] is map)
+      );
+    }
+
+    function isValidFundraising(data) {
+      return !('fundraising' in data) || (
+        data.fundraising is map &&
+        data.fundraising.keys().hasAll(['purpose', 'goalAmount', 'currency']) &&
+        data.fundraising.keys().hasOnly(['purpose', 'goalAmount', 'currency', 'instructions']) &&
+        isValidString(data.fundraising.purpose, 2, 300) &&
+        data.fundraising.goalAmount is number && data.fundraising.goalAmount > 0 && data.fundraising.goalAmount <= 10000000 &&
+        isValidString(data.fundraising.currency, 1, 10) &&
+        isValidOptionalString(data.fundraising, 'instructions', 300)
+      );
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'localityId', 'title', 'description', 'dateLabel', 'timeRange',
+          'location', 'organizerId', 'organizerName', 'organizerVerified',
+          'category', 'attendeesCount', 'capacity', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'title', 'description', 'dateLabel', 'eventDate',
+          'startTime', 'endTime', 'timeRange', 'venue', 'location',
+          'organizerId', 'organizerName', 'organizerContact', 'organizerVerified',
+          'category', 'attendeesCount', 'capacity', 'registrationDeadline',
+          'isPaid', 'ticketPriceLabel', 'volunteerRoles', 'fundraising',
+          'imageUrl', 'imageAlt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidString(data.title, 2, 160) &&
+        isValidString(data.description, 2, 1000) &&
+        isValidString(data.dateLabel, 2, 40) &&
+        isValidOptionalString(data, 'eventDate', 20) &&
+        isValidOptionalString(data, 'startTime', 20) &&
+        isValidOptionalString(data, 'endTime', 20) &&
+        isValidString(data.timeRange, 2, 60) &&
+        isValidOptionalString(data, 'venue', 160) &&
+        isValidString(data.location, 2, 160) &&
+        isValidId(data.organizerId) &&
+        isValidString(data.organizerName, 1, 100) &&
+        isValidOptionalString(data, 'organizerContact', 160) &&
+        data.organizerVerified is bool &&
+        (
+          isValidNewEventCategory(data.category) ||
+          data.category in ['Education', 'Sports', 'Environment', 'Culture', 'Traffic', 'Local Businesses']
+        ) &&
+        data.attendeesCount is int && data.attendeesCount >= 0 &&
+        data.capacity is int && data.capacity >= 2 && data.capacity <= 10000 &&
+        data.attendeesCount <= data.capacity &&
+        isValidOptionalString(data, 'registrationDeadline', 24) &&
+        (!('isPaid' in data) || data.isPaid is bool) &&
+        isValidOptionalString(data, 'ticketPriceLabel', 60) &&
+        isValidVolunteerRoles(data) &&
+        isValidFundraising(data) &&
+        isValidOptionalString(data, 'imageUrl', 500) &&
+        isValidOptionalString(data, 'imageAlt', 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEventVolunteer(data) {
+      return data.keys().hasAll([
+          'eventId', 'localityId', 'roleId', 'roleTitle', 'userId', 'userName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'localityId', 'roleId', 'roleTitle', 'userId', 'userName', 'note', 'createdAt'
+        ]) &&
+        isValidId(data.eventId) &&
+        isValidId(data.localityId) &&
+        isValidId(data.roleId) &&
+        isValidString(data.roleTitle, 1, 100) &&
+        isValidId(data.userId) &&
+        isValidString(data.userName, 1, 100) &&
+        isValidOptionalString(data, 'note', 250) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEventPledge(data) {
+      return data.keys().hasAll([
+          'eventId', 'localityId', 'userId', 'userName', 'amount', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'localityId', 'userId', 'userName', 'amount', 'note', 'createdAt'
+        ]) &&
+        isValidId(data.eventId) &&
+        isValidId(data.localityId) &&
+        isValidId(data.userId) &&
+        isValidString(data.userName, 1, 100) &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000 &&
+        isValidOptionalString(data, 'note', 250) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'userId', 'localityId', 'type', 'title', 'body',
+          'targetSection', 'actorName', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'localityId', 'type', 'title', 'body',
+          'targetSection', 'targetType', 'targetId', 'targetCommentId',
+          'actorId', 'actorName', 'actorAvatarUrl', 'read', 'createdAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.localityId) &&
+        data.type in [
+          'like',
+          'comment',
+          'comment-reply',
+          'announcement',
+          'critical-alert',
+          'event-update',
+          'event',
+          'civic-support',
+          'civic-progress',
+          'membership'
+        ] &&
+        isValidString(data.title, 1, 160) &&
+        isValidString(data.body, 1, 400) &&
+        isValidString(data.targetSection, 1, 40) &&
+        (!('targetType' in data) || data.targetType in ['post', 'comment', 'event', 'issue', 'membership']) &&
+        isValidOptionalString(data, 'targetId', 128) &&
+        isValidOptionalString(data, 'targetCommentId', 128) &&
+        isValidOptionalString(data, 'actorId', 128) &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidOptionalString(data, 'actorAvatarUrl', 500) &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLocalityMember(data) {
+      return data.keys().hasAll(['userId', 'localityId', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'localityId', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.localityId) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTopic(data) {
+      return data.keys().hasAll([
+          'localityId', 'name', 'topic', 'description',
+          'membersCount', 'postsThisWeek', 'leadName', 'nextMeetup',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'name', 'topic', 'description',
+          'membersCount', 'postsThisWeek', 'leadName', 'nextMeetup',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidString(data.name, 2, 100) &&
+        data.topic in ['Education', 'Sports', 'Environment', 'Culture', 'Traffic', 'Local Businesses'] &&
+        isValidString(data.description, 2, 400) &&
+        data.membersCount is int && data.membersCount >= 0 &&
+        data.postsThisWeek is int && data.postsThisWeek >= 0 &&
+        isValidString(data.leadName, 1, 100) &&
+        isValidString(data.nextMeetup, 1, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'localityId', 'reporterId', 'targetType', 'targetId',
+          'reason', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'reporterId', 'targetType', 'targetId',
+          'reason', 'details', 'status', 'reviewedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidId(data.reporterId) &&
+        data.targetType in ['post', 'comment', 'issue'] &&
+        isValidId(data.targetId) &&
+        isValidString(data.reason, 2, 120) &&
+        isValidOptionalString(data, 'details', 500) &&
+        data.status in ['open', 'reviewed', 'dismissed'] &&
+        isValidOptionalString(data, 'reviewedBy', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInteractionMarker(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'createdAt']) &&
+        data.userId == userId &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRepresentative(data) {
+      return data.keys().hasAll([
+          'localityId', 'name', 'handle', 'role',
+          'department', 'verified', 'officeHours', 'email'
+        ]) &&
+        data.keys().hasOnly([
+          'localityId', 'name', 'handle', 'role',
+          'department', 'verified', 'avatarUrl', 'officeHours', 'email'
+        ]) &&
+        isValidId(data.localityId) &&
+        isValidString(data.name, 1, 100) &&
+        isValidString(data.handle, 1, 60) &&
+        isValidString(data.role, 1, 80) &&
+        isValidString(data.department, 1, 100) &&
+        data.verified is bool &&
+        isValidOptionalString(data, 'avatarUrl', 500) &&
+        isValidString(data.officeHours, 1, 120) &&
+        isValidString(data.email, 3, 160);
+    }
+
+    // 4. Collection Rules
+
+    // Admins Registry (Managed via console or bootstrap email)
+    match /admins/{adminId} {
+      allow get: if isVerifiedEmail() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Seed / System Metadata (Admin write, authenticated read)
+    match /meta/{docId} {
+      allow get: if isVerifiedEmail() && isValidId(docId);
+      allow list: if isAdmin();
+      allow create, update: if isVerifiedEmail() &&
+        isValidId(docId) &&
+        isAdmin() &&
+        incoming().keys().hasAll(['seeded', 'updatedAt']) &&
+        incoming().keys().hasOnly(['seeded', 'updatedAt', 'seededBy']) &&
+        incoming().seeded is bool &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Users (PII-Restricted)
+    match /users/{userId} {
+      allow get: if isVerifiedEmail() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            hasVerifiedTokenEmail() &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().accountRole == 'resident' &&
+            incoming().membershipStatus in ['none', 'pending'] &&
+            (!('suspended' in incoming()) || incoming().suspended == false) &&
+            !('officialTitle' in incoming()) &&
+            !('suspensionReason' in incoming())
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            isNotSuspended() &&
+            incoming().accountRole == existing().accountRole &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'profileImage', 'localityId', 'membershipStatus',
+              'interests', 'streetBlock', 'bio', 'updatedAt'
+            ]) &&
+            (
+              (
+                incoming().localityId == existing().localityId &&
+                incoming().membershipStatus == existing().membershipStatus
+              ) ||
+              (
+                existing().accountRole != 'representative' &&
+                incoming().localityId != existing().localityId &&
+                (
+                  incoming().membershipStatus in ['none', 'pending'] ||
+                  (
+                    incoming().membershipStatus == 'approved' &&
+                    isValidId(incoming().localityId) &&
+                    exists(/databases/$(database)/documents/memberships/$(userId + '_' + incoming().localityId)) &&
+                    get(/databases/$(database)/documents/memberships/$(userId + '_' + incoming().localityId)).data.status == 'approved'
+                  )
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Localities (Active directory discoverable by verified signed-in users; admin-managed)
+    match /localities/{localityId} {
+      allow get: if isVerifiedEmail() && isValidId(localityId) && (isAdmin() || (resource != null && existing().active == true));
+      allow list: if isVerifiedEmail() && (isAdmin() || resource.data.active == true);
+      allow create: if isValidId(localityId) &&
+        isAdmin() &&
+        isValidLocality(incoming(), localityId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(localityId) &&
+        isAdmin() &&
+        isValidLocality(incoming(), localityId) &&
+        incoming().localityId == existing().localityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(localityId) && isAdmin();
+    }
+
+    // Memberships (Verification states: pending, approved, rejected)
+    match /memberships/{membershipId} {
+      allow get: if isVerifiedEmail() &&
+        isValidId(membershipId) &&
+        (
+          isAdmin() ||
+          membershipId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+          (resource != null && existing().userId == request.auth.uid)
+        );
+      allow list: if isVerifiedEmail() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedEmail() &&
+        isValidId(membershipId) &&
+        isValidMembership(incoming(), membershipId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/localities/$(incoming().localityId)) &&
+        (
+          isAdmin() ||
+          (
+            isNotSuspended() &&
+            incoming().userId == request.auth.uid &&
+            incoming().status == 'pending' &&
+            !('reviewedBy' in incoming())
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(membershipId) &&
+        isValidMembership(incoming(), membershipId) &&
+        incoming().userId == existing().userId &&
+        incoming().localityId == existing().localityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'verificationNote', 'updatedAt'])
+          ) ||
+          (
+            isOwner(existing().userId) &&
+            isNotSuspended() &&
+            existing().status in ['pending', 'rejected'] &&
+            incoming().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['streetBlock', 'verificationNote', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedEmail() && isValidId(membershipId) && (isAdmin() || (isOwner(existing().userId) && isNotSuspended()));
+    }
+
+    // Non-PII Approved Locality Member Index (for authority broadcast notifications)
+    match /localityMembers/{memberId} {
+      allow get: if isVerifiedEmail() &&
+        isValidId(memberId) &&
+        (
+          isAdmin() ||
+          memberId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+          (resource != null && (isOwner(existing().userId) || isAuthorityForLocality(existing().localityId)))
+        );
+      allow list: if isVerifiedEmail() && isAuthorityForLocalityList(resource.data.localityId);
+      allow create, update: if isVerifiedEmail() &&
+        isValidId(memberId) &&
+        isValidLocalityMember(incoming()) &&
+        memberId == (incoming().userId + '_' + incoming().localityId) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(incoming().userId) &&
+            isApprovedMember(incoming().localityId)
+          )
+        );
+      allow delete: if isVerifiedEmail() && isValidId(memberId) && (isAdmin() || (isOwner(existing().userId) && isNotSuspended()));
+    }
+
+    // Posts (Locality-restricted)
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(postId) &&
+        isValidPost(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/localities/$(incoming().localityId)) &&
+        isApprovedMember(incoming().localityId) &&
+        (
+          isAdmin() ||
+          (
+            isAuthorityForLocality(incoming().localityId) &&
+            incoming().authorId == request.auth.uid &&
+            incoming().likesCount == 0 &&
+            incoming().bookmarksCount == 0 &&
+            incoming().sharesCount == 0 &&
+            incoming().commentsCount == 0 &&
+            incoming().authorVerified == true
+          ) ||
+          (
+            incoming().authorId == request.auth.uid &&
+            incoming().likesCount == 0 &&
+            incoming().bookmarksCount == 0 &&
+            incoming().sharesCount == 0 &&
+            incoming().commentsCount == 0 &&
+            incoming().category in ['Community Update', 'Discussion'] &&
+            incoming().pinned == false &&
+            incoming().authorVerified == false
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(postId) &&
+        isValidPost(incoming()) &&
+        incoming().localityId == existing().localityId &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember(existing().localityId) &&
+        (
+          isAdmin() ||
+          (
+            isAuthorityForLocality(existing().localityId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt'])
+          ) ||
+          (
+            existing().authorId == request.auth.uid &&
+            incoming().pinned == existing().pinned &&
+            incoming().authorVerified == existing().authorVerified &&
+            (
+              isAuthorityForLocality(existing().localityId) ||
+              incoming().category in ['Community Update', 'Discussion']
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'content', 'locationTag', 'topicTags', 'imageUrl', 'imageAlt', 'category', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+            (
+              (
+                incoming().likesCount == existing().likesCount + 1 &&
+                !exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+              ) ||
+              (
+                incoming().likesCount == existing().likesCount - 1 &&
+                exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookmarksCount', 'updatedAt']) &&
+            (
+              (
+                incoming().bookmarksCount == existing().bookmarksCount + 1 &&
+                !exists(/databases/$(database)/documents/posts/$(postId)/bookmarks/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/posts/$(postId)/bookmarks/$(request.auth.uid))
+              ) ||
+              (
+                incoming().bookmarksCount == existing().bookmarksCount - 1 &&
+                exists(/databases/$(database)/documents/posts/$(postId)/bookmarks/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/posts/$(postId)/bookmarks/$(request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
+            incoming().sharesCount == existing().sharesCount + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+            (
+              incoming().commentsCount == existing().commentsCount + 1 ||
+              (incoming().commentsCount == existing().commentsCount - 1 && existing().commentsCount >= 1)
+            )
+          )
+        );
+      allow delete: if isVerifiedEmail() && isValidId(postId) && (isOwner(existing().authorId) || isAdmin());
+
+      match /likes/{userId} {
+        allow get: if isValidId(postId) && isValidId(userId) && isOwner(userId);
+        allow list: if isVerifiedEmail() && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(postId) && isValidId(userId) && isOwner(userId) &&
+          isNotSuspended() &&
+          isValidInteractionMarker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/posts/$(postId));
+        allow delete: if isValidId(postId) && isValidId(userId) && isOwner(userId) && isNotSuspended();
+      }
+
+      match /bookmarks/{userId} {
+        allow get: if isValidId(postId) && isValidId(userId) && isOwner(userId);
+        allow list: if isVerifiedEmail() && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(postId) && isValidId(userId) && isOwner(userId) &&
+          isNotSuspended() &&
+          isValidInteractionMarker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/posts/$(postId));
+        allow delete: if isValidId(postId) && isValidId(userId) && isOwner(userId) && isNotSuspended();
+      }
+    }
+
+    // Comments (Locality-restricted)
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(commentId) &&
+        isValidComment(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/posts/$(incoming().postId)) &&
+        get(/databases/$(database)/documents/posts/$(incoming().postId)).data.localityId == incoming().localityId &&
+        isApprovedMember(incoming().localityId) &&
+        (
+          isAdmin() ||
+          (
+            isAuthorityForLocality(incoming().localityId) &&
+            incoming().authorId == request.auth.uid
+          ) ||
+          (
+            incoming().authorId == request.auth.uid &&
+            (!('authorVerified' in incoming()) || incoming().authorVerified == false)
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerifiedEmail() && isValidId(commentId) && (isOwner(existing().authorId) || isAdmin());
+    }
+
+    // Civic Issues (Locality-restricted, Authority RBAC on status triage)
+    match /issues/{issueId} {
+      allow get: if isValidId(issueId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(issueId) &&
+        isValidIssue(incoming()) &&
+        isValidNewIssueCategory(incoming().category) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/localities/$(incoming().localityId)) &&
+        isApprovedMember(incoming().localityId) &&
+        (
+          isAdmin() ||
+          (
+            incoming().reporterId == request.auth.uid &&
+            incoming().status == 'Submitted' &&
+            incoming().upvotes == 1 &&
+            incoming().get('commentsCount', 0) == 0 &&
+            existsAfter(/databases/$(database)/documents/issues/$(issueId)/supporters/$(request.auth.uid))
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(issueId) &&
+        isValidIssue(incoming()) &&
+        incoming().localityId == existing().localityId &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().referenceCode == existing().referenceCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember(existing().localityId) &&
+        (
+          isAdmin() ||
+          (
+            isAuthorityForLocality(existing().localityId) &&
+            isValidOfficialIssueStatus(incoming().status) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'officialNote', 'assignedDepartment', 'progressHistory', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status != 'Resolved' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['upvotes', 'updatedAt']) &&
+            (
+              (
+                incoming().upvotes == existing().upvotes + 1 &&
+                !exists(/databases/$(database)/documents/issues/$(issueId)/supporters/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/issues/$(issueId)/supporters/$(request.auth.uid))
+              ) ||
+              (
+                incoming().upvotes == existing().upvotes - 1 &&
+                exists(/databases/$(database)/documents/issues/$(issueId)/supporters/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/issues/$(issueId)/supporters/$(request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+            (
+              incoming().commentsCount == existing().get('commentsCount', 0) + 1 ||
+              (incoming().commentsCount == existing().get('commentsCount', 0) - 1 && existing().get('commentsCount', 0) >= 1)
+            )
+          )
+        );
+      allow delete: if isVerifiedEmail() && isValidId(issueId) &&
+        (isAdmin() || (isOwner(existing().reporterId) && existing().status in ['Submitted', 'Reported']));
+
+      match /supporters/{userId} {
+        allow get: if isValidId(issueId) && isValidId(userId) && isOwner(userId);
+        allow list: if isVerifiedEmail() && (
+          resource.data.userId == request.auth.uid ||
+          isAuthorityForLocalityList(get(/databases/$(database)/documents/issues/$(issueId)).data.localityId)
+        );
+        allow create: if isValidId(issueId) && isValidId(userId) && isOwner(userId) &&
+          isNotSuspended() &&
+          isValidInteractionMarker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/issues/$(issueId));
+        allow delete: if isValidId(issueId) && isValidId(userId) && isOwner(userId) && isNotSuspended();
+      }
+    }
+
+    // Issue Comments (Locality-restricted)
+    match /issueComments/{commentId} {
+      allow get: if isValidId(commentId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(commentId) &&
+        isValidIssueComment(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/issues/$(incoming().issueId)) &&
+        get(/databases/$(database)/documents/issues/$(incoming().issueId)).data.localityId == incoming().localityId &&
+        isApprovedMember(incoming().localityId) &&
+        (
+          isAdmin() ||
+          (
+            isAuthorityForLocality(incoming().localityId) &&
+            incoming().authorId == request.auth.uid
+          ) ||
+          (
+            incoming().authorId == request.auth.uid &&
+            (!('authorVerified' in incoming()) || incoming().authorVerified == false)
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerifiedEmail() && isValidId(commentId) && (isOwner(existing().authorId) || isAdmin());
+    }
+
+    // Events (Locality-restricted)
+    match /events/{eventId} {
+      allow get: if isValidId(eventId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(eventId) &&
+        isValidEvent(incoming()) &&
+        isValidNewEventCategory(incoming().category) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/localities/$(incoming().localityId)) &&
+        isApprovedMember(incoming().localityId) &&
+        (
+          isAdmin() ||
+          (
+            incoming().organizerId == request.auth.uid &&
+            incoming().organizerVerified == false &&
+            incoming().attendeesCount == 1 &&
+            existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(eventId) &&
+        isValidEvent(incoming()) &&
+        incoming().localityId == existing().localityId &&
+        incoming().organizerId == existing().organizerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember(existing().localityId) &&
+        (
+          isAdmin() ||
+          (
+            existing().organizerId == request.auth.uid &&
+            isValidNewEventCategory(incoming().category) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'dateLabel', 'eventDate', 'startTime', 'endTime',
+              'timeRange', 'venue', 'location', 'organizerContact', 'category',
+              'capacity', 'registrationDeadline', 'isPaid', 'ticketPriceLabel',
+              'volunteerRoles', 'fundraising', 'imageUrl', 'imageAlt', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['attendeesCount', 'updatedAt']) &&
+            (
+              (
+                incoming().attendeesCount == existing().attendeesCount + 1 &&
+                !exists(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+              ) ||
+              (
+                incoming().attendeesCount == existing().attendeesCount - 1 &&
+                exists(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/events/$(eventId)/attendees/$(request.auth.uid))
+              )
+            )
+          )
+        );
+      allow delete: if isVerifiedEmail() && isValidId(eventId) && (isOwner(existing().organizerId) || isAdmin());
+
+      match /attendees/{userId} {
+        allow get: if isValidId(eventId) && isValidId(userId) && isOwner(userId);
+        allow list: if isVerifiedEmail() && (
+          resource.data.userId == request.auth.uid ||
+          isAdmin() ||
+          get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid
+        );
+        allow create: if isValidId(eventId) && isValidId(userId) && isOwner(userId) &&
+          isNotSuspended() &&
+          isValidInteractionMarker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/events/$(eventId));
+        allow delete: if isValidId(eventId) && isValidId(userId) && isOwner(userId) && isNotSuspended();
+      }
+    }
+
+    // Event Volunteer Signups (Locality-restricted)
+    match /eventVolunteers/{signupId} {
+      allow get: if isValidId(signupId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(signupId) &&
+        isValidEventVolunteer(incoming()) &&
+        signupId == (incoming().eventId + '_' + request.auth.uid + '_' + incoming().roleId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/events/$(incoming().eventId)) &&
+        get(/databases/$(database)/documents/events/$(incoming().eventId)).data.localityId == incoming().localityId &&
+        isApprovedMember(incoming().localityId);
+      allow update: if false;
+      allow delete: if isVerifiedEmail() && isValidId(signupId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // Event Fundraising Pledges (Non-payment intent, locality-restricted)
+    match /eventPledges/{pledgeId} {
+      allow get: if isValidId(pledgeId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isVerifiedEmail() &&
+        isValidId(pledgeId) &&
+        isValidEventPledge(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/events/$(incoming().eventId)) &&
+        get(/databases/$(database)/documents/events/$(incoming().eventId)).data.localityId == incoming().localityId &&
+        isApprovedMember(incoming().localityId);
+      allow update: if false;
+      allow delete: if isVerifiedEmail() && isValidId(pledgeId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // Notifications (Strictly private to target user only — no cross-user reads)
+    match /notifications/{notificationId} {
+      allow get: if isVerifiedEmail() && isValidId(notificationId) && resource != null && isOwner(existing().userId);
+      allow list: if isVerifiedEmail() && resource.data.userId == request.auth.uid;
+      allow create: if isVerifiedEmail() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().read == false &&
+        (
+          isAdmin() ||
+          (
+            isOwner(incoming().userId) &&
+            isApprovedMember(incoming().localityId) &&
+            (!('actorId' in incoming()) || incoming().actorId == request.auth.uid)
+          ) ||
+          (
+            isApprovedMember(incoming().localityId) &&
+            'actorId' in incoming() &&
+            incoming().actorId == request.auth.uid &&
+            incoming().userId != request.auth.uid &&
+            'targetType' in incoming() &&
+            'targetId' in incoming() &&
+            isValidId(incoming().targetId) &&
+            (
+              (
+                incoming().type == 'like' &&
+                incoming().targetType == 'post' &&
+                exists(/databases/$(database)/documents/posts/$(incoming().targetId)) &&
+                get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.authorId == incoming().userId &&
+                exists(/databases/$(database)/documents/posts/$(incoming().targetId)/likes/$(request.auth.uid))
+              ) ||
+              (
+                incoming().type == 'comment' &&
+                incoming().targetType == 'comment' &&
+                'targetCommentId' in incoming() &&
+                isValidId(incoming().targetCommentId) &&
+                exists(/databases/$(database)/documents/posts/$(incoming().targetId)) &&
+                get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.authorId == incoming().userId &&
+                exists(/databases/$(database)/documents/comments/$(incoming().targetCommentId)) &&
+                get(/databases/$(database)/documents/comments/$(incoming().targetCommentId)).data.postId == incoming().targetId &&
+                get(/databases/$(database)/documents/comments/$(incoming().targetCommentId)).data.authorId == request.auth.uid
+              ) ||
+              (
+                incoming().type == 'comment-reply' &&
+                incoming().targetType == 'comment' &&
+                'targetCommentId' in incoming() &&
+                isValidId(incoming().targetCommentId) &&
+                exists(/databases/$(database)/documents/posts/$(incoming().targetId)) &&
+                get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                exists(/databases/$(database)/documents/comments/$(incoming().targetCommentId)) &&
+                get(/databases/$(database)/documents/comments/$(incoming().targetCommentId)).data.postId == incoming().targetId &&
+                get(/databases/$(database)/documents/comments/$(incoming().targetCommentId)).data.authorId == request.auth.uid &&
+                get(/databases/$(database)/documents/comments/$(incoming().targetCommentId)).data.replyToAuthorId == incoming().userId
+              ) ||
+              (
+                incoming().type == 'civic-support' &&
+                incoming().targetType == 'issue' &&
+                exists(/databases/$(database)/documents/issues/$(incoming().targetId)) &&
+                get(/databases/$(database)/documents/issues/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                get(/databases/$(database)/documents/issues/$(incoming().targetId)).data.reporterId == incoming().userId &&
+                exists(/databases/$(database)/documents/issues/$(incoming().targetId)/supporters/$(request.auth.uid))
+              ) ||
+              (
+                incoming().type == 'event-update' &&
+                incoming().targetType == 'event' &&
+                exists(/databases/$(database)/documents/events/$(incoming().targetId)) &&
+                get(/databases/$(database)/documents/events/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                get(/databases/$(database)/documents/events/$(incoming().targetId)).data.organizerId == request.auth.uid &&
+                exists(/databases/$(database)/documents/events/$(incoming().targetId)/attendees/$(incoming().userId))
+              ) ||
+              (
+                isAuthorityForLocality(incoming().localityId) &&
+                (
+                  (
+                    incoming().type == 'civic-progress' &&
+                    incoming().targetType == 'issue' &&
+                    exists(/databases/$(database)/documents/issues/$(incoming().targetId)) &&
+                    get(/databases/$(database)/documents/issues/$(incoming().targetId)).data.localityId == incoming().localityId
+                  ) ||
+                  (
+                    incoming().type in ['announcement', 'critical-alert'] &&
+                    incoming().targetType == 'post' &&
+                    exists(/databases/$(database)/documents/posts/$(incoming().targetId)) &&
+                    get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.localityId == incoming().localityId &&
+                    get(/databases/$(database)/documents/posts/$(incoming().targetId)).data.authorId == request.auth.uid
+                  )
+                )
+              )
+            )
+          )
+        );
+      allow update: if isVerifiedEmail() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().localityId == existing().localityId &&
+        incoming().type == existing().type &&
+        incoming().createdAt == existing().createdAt &&
+        isOwner(existing().userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerifiedEmail() && isValidId(notificationId) && isOwner(existing().userId);
+    }
+
+    // Topics / Interest Communities (Locality-restricted)
+    match /topics/{topicId} {
+      allow get: if isValidId(topicId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isValidId(topicId) &&
+        isAdmin() &&
+        isValidTopic(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedEmail() &&
+        isValidId(topicId) &&
+        isValidTopic(incoming()) &&
+        incoming().localityId == existing().localityId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember(existing().localityId) &&
+        (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'updatedAt']) &&
+            (
+              (
+                incoming().membersCount == existing().membersCount + 1 &&
+                !exists(/databases/$(database)/documents/topics/$(topicId)/members/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/topics/$(topicId)/members/$(request.auth.uid))
+              ) ||
+              (
+                incoming().membersCount == existing().membersCount - 1 &&
+                exists(/databases/$(database)/documents/topics/$(topicId)/members/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/topics/$(topicId)/members/$(request.auth.uid))
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(topicId) && isAdmin();
+
+      match /members/{userId} {
+        allow get: if isValidId(topicId) && isValidId(userId) && isOwner(userId);
+        allow list: if isVerifiedEmail() && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(topicId) && isValidId(userId) && isOwner(userId) &&
+          isNotSuspended() &&
+          isValidInteractionMarker(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/topics/$(topicId));
+        allow delete: if isValidId(topicId) && isValidId(userId) && isOwner(userId) && isNotSuspended();
+      }
+    }
+
+    // Content & Safety Reports
+    match /reports/{reportId} {
+      allow get: if isVerifiedEmail() &&
+        isValidId(reportId) &&
+        (isAdmin() || (resource != null && existing().reporterId == request.auth.uid));
+      allow list: if isVerifiedEmail() &&
+        (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedEmail() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'open' &&
+        !('reviewedBy' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember(incoming().localityId);
+      allow update: if isValidId(reportId) &&
+        isAdmin() &&
+        isValidReport(incoming()) &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().localityId == existing().localityId &&
+        incoming().targetType == existing().targetType &&
+        incoming().targetId == existing().targetId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Verified Local Representatives (Locality-restricted)
+    match /representatives/{repId} {
+      allow get: if isValidId(repId) && (isAdmin() || (resource != null && isApprovedMember(existing().localityId)));
+      allow list: if isApprovedMemberForList(resource.data.localityId);
+      allow create: if isValidId(repId) && isAdmin() && isValidRepresentative(incoming());
+      allow update: if isValidId(repId) &&
+        isAdmin() &&
+        isValidRepresentative(incoming()) &&
+        incoming().localityId == existing().localityId;
+      allow delete: if isValidId(repId) && isAdmin();
+    }
+  }
+}
